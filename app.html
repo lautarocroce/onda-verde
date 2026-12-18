@@ -66,7 +66,14 @@ body.medir #mapbox{flex-basis:22%}
     <div class="lamp" id="h-lamp"><div><div class="big" id="h-big">--</div><small id="h-unit">km/h</small></div></div>
     <div><div id="h-msg">Buscando GPS…</div><div id="h-line"></div></div>
   </div>
-  <div class="mapbtns"><button id="b-traf" hidden>Tráfico</button><button id="b-center">Centrar</button></div>
+  <div id="leg" hidden style="position:absolute;left:10px;bottom:24px;z-index:500;background:rgba(17,19,23,.92);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:13px;line-height:1.7">
+    <b>Tráfico TomTom</b><br>
+    <span style="display:inline-block;width:18px;height:5px;border-radius:3px;background:#30c060;vertical-align:middle"></span> fluido<br>
+    <span style="display:inline-block;width:18px;height:5px;border-radius:3px;background:#f5a020;vertical-align:middle"></span> lento<br>
+    <span style="display:inline-block;width:18px;height:5px;border-radius:3px;background:#e03030;vertical-align:middle"></span> muy lento<br>
+    <span style="display:inline-block;width:18px;height:5px;border-radius:3px;background:#801818;vertical-align:middle"></span> detenido
+  </div>
+  <div class="mapbtns"><button id="b-traf" hidden>Tráfico: no</button><button id="b-center">Centrar</button></div>
 </div>
 
 <style>
@@ -484,7 +491,8 @@ let trafLayer=null,trafOn=false;
 map.createPane('traf');map.getPane('traf').style.zIndex=350;map.getPane('traf').style.pointerEvents='none';
 function setTraffic(on){trafOn=on&&!!ttKey;if(trafLayer){map.removeLayer(trafLayer);trafLayer=null}
   if(trafOn)trafLayer=L.tileLayer('https://api.tomtom.com/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.png?key='+encodeURIComponent(ttKey)+'&tileSize=256&thickness=8',{pane:'traf',maxZoom:19,opacity:.9,attribution:'Tráfico © TomTom'}).addTo(map);
-  $('b-traf').hidden=!ttKey;$('b-traf').classList.toggle('on',trafOn);
+  $('b-traf').hidden=!ttKey;$('b-traf').classList.toggle('on',trafOn);$('b-traf').textContent='Tráfico: '+(trafOn?'sí':'no');
+  $('leg').hidden=!trafOn||!!nav;
   $('src-msg').textContent=ttKey?'Rutas y tráfico: TomTom, en vivo · Mapa, calles y semáforos: OpenStreetMap.':'Rutas: OSRM, sin tráfico · Mapa, calles y semáforos: OpenStreetMap.'}
 async function routesFor(a,b){
   if(ttKey){try{const r=await tomtom(a,b);if(r.length){routeSrc='tt';return r}}catch(e){
