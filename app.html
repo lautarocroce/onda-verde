@@ -66,7 +66,7 @@ body.medir #mapbox{flex-basis:22%}
     <div class="lamp" id="h-lamp"><div><div class="big" id="h-big">--</div><small id="h-unit">km/h</small></div></div>
     <div><div id="h-msg">Buscando GPS…</div><div id="h-line"></div></div>
   </div>
-  <div class="mapbtns"><button id="b-center">Centrar</button></div>
+  <div class="mapbtns"><button id="b-traf" hidden>Tráfico</button><button id="b-center">Centrar</button></div>
 </div>
 
 <style>
@@ -107,7 +107,10 @@ nav button[aria-current=true]{background:var(--ink);color:var(--bg);border-color
       <label for="vmax">Velocidad máxima (km/h)</label><input id="vmax" type="number" inputmode="numeric" value="60" min="20" max="120">
       <label for="unk">Espera promedio en semáforos sin medir (s)</label><input id="unk" type="number" inputmode="numeric" value="12" min="0" max="90">
       <div class="row" style="margin-top:12px"><button id="b-voz">Voz: no</button></div>
-      <p class="small mute">Rutas: OSRM · Mapa, calles y semáforos: OpenStreetMap. Los tiempos de las rutas son sin tránsito.</p>
+      <label for="tt-key">Clave de TomTom (para tráfico en vivo)</label>
+      <div class="row"><input id="tt-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pegá tu API key" style="flex:3 1 180px"><button id="tt-save" style="flex:1 0 auto">Guardar</button></div>
+      <p class="small mute" id="tt-msg">Creá una cuenta gratis en developer.tomtom.com y copiá tu API key. Queda guardada solo en este teléfono.</p>
+      <p class="small mute" id="src-msg">Rutas: OSRM, sin tráfico · Mapa, calles y semáforos: OpenStreetMap.</p>
     </details>
   </section>
 
@@ -466,6 +469,29 @@ async function osrm(a,b){
   const u='https://router.project-osrm.org/route/v1/driving/'+a.lng+','+a.lat+';'+b.lng+','+b.lat+'?alternatives=3&overview=full&geometries=geojson&annotations=duration,distance';
   const r=await fetch(u);const j=await r.json();if(j.code!=='Ok')throw new Error(j.message||j.code);return j.routes;
 }
+/* TomTom con tráfico en vivo: se convierte al mismo formato que OSRM */
+async function tomtom(a,b){
+  const u='https://api.tomtom.com/routing/1/calculateRoute/'+a.lat+','+a.lng+':'+b.lat+','+b.lng+'/json?key='+encodeURIComponent(ttKey)+'&traffic=true&maxAlternatives=3&routeType=fastest&travelMode=car&computeTravelTimeFor=all&language=es-AR';
+  const r=await fetch(u);
+  if(r.status===403||r.status===401)throw new Error('clave');
+  if(!r.ok)throw new Error('tomtom '+r.status);
+  const j=await r.json();
+  return(j.routes||[]).map(rt=>{const pts=rt.legs.flatMap(l=>l.points),s=rt.summary;
+    return{geometry:{coordinates:pts.map(p=>[p.longitude,p.latitude])},distance:s.lengthInMeters,duration:s.travelTimeInSeconds,legs:[],traffic:s.trafficDelayInSeconds||0,free:s.noTrafficTravelTimeInSeconds}});
+}
+let ttKey='';try{ttKey=localStorage.getItem('tt-key')||''}catch(e){}
+let trafLayer=null,trafOn=false;
+map.createPane('traf');map.getPane('traf').style.zIndex=350;map.getPane('traf').style.pointerEvents='none';
+function setTraffic(on){trafOn=on&&!!ttKey;if(trafLayer){map.removeLayer(trafLayer);trafLayer=null}
+  if(trafOn)trafLayer=L.tileLayer('https://api.tomtom.com/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.png?key='+encodeURIComponent(ttKey)+'&tileSize=256&thickness=8',{pane:'traf',maxZoom:19,opacity:.9,attribution:'Tráfico © TomTom'}).addTo(map);
+  $('b-traf').hidden=!ttKey;$('b-traf').classList.toggle('on',trafOn);
+  $('src-msg').textContent=ttKey?'Rutas y tráfico: TomTom, en vivo · Mapa, calles y semáforos: OpenStreetMap.':'Rutas: OSRM, sin tráfico · Mapa, calles y semáforos: OpenStreetMap.'}
+async function routesFor(a,b){
+  if(ttKey){try{const r=await tomtom(a,b);if(r.length){routeSrc='tt';return r}}catch(e){
+    $('tt-msg').textContent=e.message==='clave'?'TomTom rechazó la clave: revisala en Ajustes. Mientras tanto uso rutas sin tráfico.':'TomTom no respondió; usé rutas sin tráfico.'}}
+  routeSrc='osrm';return osrm(a,b);
+}
+let routeSrc='osrm';
 async function calc(auto){
   if(calcBusy)return false;calcBusy=true;$('r-msg').textContent='Calculando…';
   try{
@@ -476,11 +502,11 @@ async function calc(auto){
     $('r-msg').textContent='Buscando tu ubicación…';
     const f=await waitFix(15000);
     drawDest();$('r-msg').textContent='Calculando…';
-    const raw=await osrm({lat:f.lat,lng:f.lng},dest);
-    RT=raw.map(prep);RT.forEach(rt=>buildEvents(rt,S.cruces,SIG));
+    const raw=await routesFor({lat:f.lat,lng:f.lng},dest);
+    RT=raw.map(r=>{const p=prep(r);p.traffic=r.traffic??null;return p});RT.forEach(rt=>buildEvents(rt,S.cruces,SIG));
     rankRoutes();sel=RT.slice().sort((x,y)=>x.ev.total-y.ev.total)[0];
     drawRoutes();if(!auto)map.fitBounds(L.latLngBounds(RT.flatMap(r=>[r.c[0],r.c.at(-1)]).concat(sel.c)),{padding:[30,30]});
-    $('r-msg').textContent=RT.length>1?'Comparé '+RT.length+' rutas saliendo ahora. Se actualiza mientras esperás.':'El servidor de rutas dio una sola opción.';
+    $('r-msg').textContent=(RT.length>1?'Comparé '+RT.length+' rutas saliendo ahora':'El servidor de rutas dio una sola opción')+(routeSrc==='tt'?', con el tráfico de este momento.':', sin datos de tráfico.');
     return true;
   }catch(e){$('r-msg').textContent=e.message==='Sin GPS'?'Todavía no tengo tu ubicación. Revisá que la app tenga permiso de ubicación.':(e.message||'No pude calcular la ruta.');return false}
   finally{calcBusy=false}
@@ -498,7 +524,7 @@ function renderRoutes(){
   const best=RT.reduce((a,b)=>b.ev.total<a.ev.total?b:a);
   $('r-list').innerHTML=RT.map((rt,i)=>{const e=rt.ev;
     return'<button class="card rt" data-r="'+i+'" aria-pressed="'+(rt===sel)+'"><span class="big">'+Math.round(e.total/60)+'<small class="mute" style="font-size:16px"> min</small></span><span><span class="'+(rt===best?'best':'')+'">'+(rt===best?'La más rápida con semáforos':'Alternativa '+(i+1))+'</span><br><span class="small mute">'+(rt.dist/1000).toFixed(1).replace('.',',')+' km · manejando '+mins(rt.dur)+' · esperas '+mins(e.delay)+'</span><br>'
-      +(e.nG+e.nR?'<span class="chip"><span class="dot G"></span> '+e.nG+' en verde</span><span class="chip"><span class="dot R"></span> '+e.nR+' en rojo</span>':'')+'<span class="chip"><span class="dot U"></span> '+e.nU+' sin medir</span></span></button>'}).join('');
+      +(rt.traffic!=null?'<span class="chip" style="'+(rt.traffic>=60?'color:var(--y);border-color:var(--y)':'')+'">tráfico '+(rt.traffic>=30?'+'+mins(rt.traffic):'fluido')+'</span>':'')+(e.nG+e.nR?'<span class="chip"><span class="dot G"></span> '+e.nG+' en verde</span><span class="chip"><span class="dot R"></span> '+e.nR+' en rojo</span>':'')+'<span class="chip"><span class="dot U"></span> '+e.nU+' sin medir</span></span></button>'}).join('');
   $('r-list').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{sel=RT[+b.dataset.r];drawRoutes();renderRoutes()});
   $('b-nav').hidden=!!nav;
 }
@@ -662,6 +688,10 @@ $('b-nav').addEventListener('click',startNav);
 $('b-stop').addEventListener('click',stopNav);
 $('b-center').addEventListener('click',()=>{follow=true;gpsOn();if(fix)map.setView([fix.lat,fix.lng],Math.max(map.getZoom(),16))});
 $('b-voz').addEventListener('click',()=>{voz=!voz;$('b-voz').textContent='Voz: '+(voz?'sí':'no');$('b-voz').classList.toggle('on',voz);lastKey='';if(voz)say('on','Voz activada',true)});
+$('tt-key').value=ttKey;
+$('tt-save').addEventListener('click',()=>{ttKey=$('tt-key').value.trim();try{if(ttKey)localStorage.setItem('tt-key',ttKey);else localStorage.removeItem('tt-key')}catch(e){}
+  $('tt-msg').textContent=ttKey?'Clave guardada. La próxima ruta usa tráfico en vivo.':'Sin clave: rutas sin tráfico.';setTraffic(!!ttKey)});
+$('b-traf').addEventListener('click',()=>setTraffic(!trafOn));
 $('unk').addEventListener('change',()=>{if(RT.length){rankRoutes();drawRoutes()}});
 $('m-cruce').addEventListener('change',e=>{const v=e.target.value;if(v==='__new'){newAt(null)}else selectCruce(v)});
 $('m-opts').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;sess.opt=sess.opts[+b.dataset.o];sess.both=sess.opt.both;renderMedir()});
@@ -702,7 +732,7 @@ setInterval(()=>{const now=Date.now();k++;
   if(k%20===0&&RT.length&&!nav){rankRoutes();drawRoutes()}
 },250);
 
-drawCruces();setTab('ruta');loadSig();gpsOn();
+drawCruces();setTab('ruta');loadSig();gpsOn();setTraffic(!!ttKey);
 }
 </script>
 </body>
