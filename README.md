@@ -1,2 +1,7 @@
-# onda-verde
-Onda Verde Mendoza: rutas y velocidad para agarrar semáforos en verde
+# Onda Verde Mendoza
+
+Navegación para Mendoza que tiene en cuenta los semáforos: medís los ciclos con el celular y la app compara rutas y te recomienda la velocidad para llegar en verde.
+
+Abrila en Safari, aceptá la ubicación y usá Compartir → Agregar a inicio.
+
+Mapa y semáforos: © OpenStreetMap. Rutas: OSRM.
